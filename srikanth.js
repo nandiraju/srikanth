@@ -472,3 +472,18 @@ async function boot() {
 }
 
 boot();
+
+// AI CTA: feed cursor position to CSS for the spotlight + lit-border effect
+const aiCta = document.querySelector(".ai-cta");
+if (aiCta && !prefersReducedMotion && window.matchMedia("(hover: hover)").matches) {
+  let ctaFrame = 0;
+  aiCta.addEventListener("pointermove", (e) => {
+    if (ctaFrame) return;
+    ctaFrame = requestAnimationFrame(() => {
+      ctaFrame = 0;
+      const r = aiCta.getBoundingClientRect();
+      aiCta.style.setProperty("--mx", `${e.clientX - r.left}px`);
+      aiCta.style.setProperty("--my", `${e.clientY - r.top}px`);
+    });
+  });
+}
