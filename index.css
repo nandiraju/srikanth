@@ -594,6 +594,136 @@ footer a:not(.ai-cta):visited {
   text-decoration: underline;
 }
 
+/* ═══════════════════════════════════════════════════
+   JETS: flyby effect canvas. jets.js sizes and places it
+   over the sky gap; the mask (segmented from frame 1)
+   hides jets behind the buildings at the sky's edges.
+═══════════════════════════════════════════════════ */
+.jets {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  z-index: 0;
+  pointer-events: none;
+  -webkit-mask-image: url("asset/sky-mask.png");
+  mask-image: url("asset/sky-mask.png");
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  transition: opacity 0.4s linear;
+}
+
+/* Clicking the open sky launches a flight (see jets.js) */
+.sky-hover,
+.sky-hover body,
+.sky-hover .step {
+  cursor: pointer;
+}
+
+/* ═══════════════════════════════════════════════════
+   SKY: three drifting cloud layers at the top of the
+   viewport. Procedural SVG noise tiles (seamless via
+   stitchTiles), composited transforms only, masked with
+   an eased gradient so the band dissolves into the page.
+═══════════════════════════════════════════════════ */
+.sky {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 110px;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    rgba(0, 0, 0, 0.82) 18%,
+    rgba(0, 0, 0, 0.6) 36%,
+    rgba(0, 0, 0, 0.38) 54%,
+    rgba(0, 0, 0, 0.2) 70%,
+    rgba(0, 0, 0, 0.08) 84%,
+    rgba(0, 0, 0, 0.02) 93%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    rgba(0, 0, 0, 0.82) 18%,
+    rgba(0, 0, 0, 0.6) 36%,
+    rgba(0, 0, 0, 0.38) 54%,
+    rgba(0, 0, 0, 0.2) 70%,
+    rgba(0, 0, 0, 0.08) 84%,
+    rgba(0, 0, 0, 0.02) 93%,
+    transparent 100%
+  );
+}
+
+/* Faint cool glow behind the clouds so they read as lit from above */
+.sky::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(60% 70% at 30% 0%, rgba(58, 123, 213, 0.18), transparent 70%),
+    radial-gradient(50% 60% at 80% 0%, rgba(168, 85, 247, 0.12), transparent 70%);
+}
+
+.sky__layer {
+  position: absolute;
+  inset: 0;
+}
+
+.sky__track {
+  --tile: 1400px;
+  position: absolute;
+  top: -16px;
+  left: 0;
+  height: calc(100% + 32px);
+  width: calc(100% + var(--tile));
+  background-repeat: repeat-x;
+  background-size: var(--tile) auto;
+  background-position: 0 0;
+  will-change: transform;
+  animation: skyDrift 160s linear infinite;
+}
+
+.sky__layer--far .sky__track {
+  --tile: 1400px;
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='1400'%20height='500'%20viewBox='0%200%201400%20500'%20preserveAspectRatio='none'%3E%3Cfilter%20id='c'%20x='0'%20y='0'%20width='100%'%20height='100%'%3E%3CfeTurbulence%20type='fractalNoise'%20baseFrequency='0.0035%200.009'%20numOctaves='4'%20seed='7'%20stitchTiles='stitch'/%3E%3CfeColorMatrix%20values='0%200%200%200%200.62%200%200%200%200%200.72%200%200%200%200%200.95%202.4%200%200%200%20-1.05'/%3E%3C/filter%3E%3Crect%20width='100%'%20height='100%'%20filter='url(%23c)'/%3E%3C/svg%3E");
+  opacity: 0.36;
+  filter: blur(6px);
+  animation-duration: 240s;
+}
+
+.sky__layer--mid .sky__track {
+  --tile: 1600px;
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='1600'%20height='500'%20viewBox='0%200%201600%20500'%20preserveAspectRatio='none'%3E%3Cfilter%20id='c'%20x='0'%20y='0'%20width='100%'%20height='100%'%3E%3CfeTurbulence%20type='fractalNoise'%20baseFrequency='0.0028%200.007'%20numOctaves='4'%20seed='21'%20stitchTiles='stitch'/%3E%3CfeColorMatrix%20values='0%200%200%200%200.55%200%200%200%200%200.78%200%200%200%200%201.0%202.6%200%200%200%20-1.15'/%3E%3C/filter%3E%3Crect%20width='100%'%20height='100%'%20filter='url(%23c)'/%3E%3C/svg%3E");
+  opacity: 0.48;
+  filter: blur(3px);
+  animation-duration: 150s;
+}
+
+.sky__layer--near .sky__track {
+  --tile: 1800px;
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='1800'%20height='500'%20viewBox='0%200%201800%20500'%20preserveAspectRatio='none'%3E%3Cfilter%20id='c'%20x='0'%20y='0'%20width='100%'%20height='100%'%3E%3CfeTurbulence%20type='fractalNoise'%20baseFrequency='0.0022%200.0055'%20numOctaves='5'%20seed='42'%20stitchTiles='stitch'/%3E%3CfeColorMatrix%20values='0%200%200%200%200.78%200%200%200%200%200.7%200%200%200%200%201.0%202.8%200%200%200%20-1.25'/%3E%3C/filter%3E%3Crect%20width='100%'%20height='100%'%20filter='url(%23c)'/%3E%3C/svg%3E");
+  opacity: 0.56;
+  filter: blur(1.5px);
+  animation-duration: 95s;
+}
+
+@keyframes skyDrift {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(calc(-1 * var(--tile)), 0, 0); }
+}
+
+@media (max-width: 768px) {
+  .sky__layer--far .sky__track { filter: none; }
+}
+
 /* Mobile Responsiveness */
 @media (max-width: 768px) {
   .step {
@@ -630,6 +760,7 @@ footer a:not(.ai-cta):visited {
     will-change: auto;
   }
 
+  .sky__track,
   .ai-cta__aura,
   .ai-cta__ring::before,
   .ai-cta__body::after,
