@@ -151,8 +151,6 @@ summary:focus-visible {
 
 .content-card {
   max-width: 500px;
-  transform: translateY(30px);
-  opacity: 0;
   will-change: transform, opacity;
 }
 
