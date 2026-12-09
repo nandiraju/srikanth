@@ -33,8 +33,9 @@
      - Aerial perspective: farther jets are smaller, slower on screen and
        hazed toward the sky color; fast passes get shutter motion blur.
      - Jets keep flying while the page scrolls; past halfway new sorties
-       fly smaller and higher, and a live occlusion mask (current frame vs
-       the empty-sky first frame) lets them pass behind Srikanth's head.
+       fly smaller and higher, and a per-frame occlusion mask (each frame vs
+       the empty-sky first frame, baked offline) lets them pass behind
+       Srikanth's head.
 ═══════════════════════════════════════════════════════════════════ */
 (() => {
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -61,7 +62,7 @@
   const OCC_W = 160;
   const OCC_H = Math.round((OCC_W * 428) / 786);
   const OCC_FROM_FRAME = 45;
-  const OCC_THRESHOLD = 40;
+  // (colour-difference threshold 40 was used by the offline bake)
 
   // ── Physics constants ──────────────────────────────────────────────
   const G = 9.81;
@@ -202,14 +203,16 @@
 
   // Pre-render each jet once at its on-screen size with aerial-perspective
   // haze baked in, so per-frame drawing is a single blit.
-  function bakeSprite(img, w, h, haze) {
+  function bakeSprite(img, w, h, haze, blur = 0) {
     const c = document.createElement("canvas");
     const d = layout.dpr;
     c.width = Math.max(1, Math.round(w * d));
     c.height = Math.max(1, Math.round(h * d));
     const g = c.getContext("2d");
     g.imageSmoothingQuality = "high";
+    if (blur) g.filter = `blur(${blur * d}px)`;
     g.drawImage(img, 0, 0, c.width, c.height);
+    g.filter = "none";
     g.globalCompositeOperation = "source-atop";
     g.fillStyle = rgba(SKY_RGB, haze);
     g.fillRect(0, 0, c.width, c.height);
@@ -769,6 +772,413 @@
     return name;
   }
 
+  // ── Drones ─────────────────────────────────────────────────────────
+  // Quadcopters roam the whole viewport in depth. GSAP owns the
+  // choreography (3D waypoint legs, hovers, close fly-bys, exits, rotor
+  // spool-up, LED strobes); a quadrotor model owns the motion: to
+  // accelerate sideways a quad tilts its thrust vector (a = g tan(phi)),
+  // attitude lags the command, quadratic drag sets top speed, and rotor
+  // speed follows thrust (omega ~ sqrt(T)), with diagonal pairs
+  // counter-rotating. Rolling briefly speeds up the rotors on the lifting
+  // side.
+  // Depth z (1 = sky distance): beyond the buildings (z < Z_BUILDINGS) a
+  // drone is drawn on the masked sky canvas, so it hides behind buildings
+  // and the portrait; closer than that it moves to a full-viewport canvas
+  // in front of the scene. It only changes layer while over open sky.
+  const DRONE = {
+    body: "asset/drone-body.svg",
+    rotor: "asset/drone-rotor.svg",
+    vb: [60, 140, 680, 320], // body viewBox
+    center: [400, 290], // roll pivot in SVG units
+    legDrop: 138, // SVG units from pivot to the feet
+    rotors: [
+      // SVG position, perspective squash, parked angle, spin direction, side
+      { x: 228, y: 217, sy: 0.4, a: -0.73, dir: 1, side: -1 },
+      { x: 568, y: 217, sy: 0.4, a: 0.73, dir: -1, side: 1 },
+      { x: 195, y: 329, sy: 0.43, a: 0.56, dir: -1, side: -1 },
+      { x: 613, y: 329, sy: 0.43, a: -0.56, dir: 1, side: 1 }
+    ],
+    frontLeds: [[195, 343], [605, 343]],
+    rearLeds: [[228, 228], [572, 228]],
+    maxTilt: 0.42, // rad, ~24 degrees
+    tiltLag: 0.18 // s, attitude response time constant
+  };
+  const Z_BUILDINGS = 1.3;
+  const Z_MAX = 3.6;
+  // eBay rooftop column in background-frame pixels (takeoff pad); the
+  // roofline height is read from the sky mask at runtime
+  const ROOF_X = 1262;
+  const droneArt = {};
+  let drones = [];
+  const front = document.querySelector(".drones");
+  const fctx = front ? front.getContext("2d") : null;
+  const view = { w: 0, h: 0, base: 60 };
+
+  function layoutFront() {
+    view.w = window.innerWidth;
+    view.h = window.innerHeight;
+    // Drone body width at depth 1, tied to the sky gap like the jets
+    view.base = Math.max(34, layout.w * 0.15);
+    if (!front) return;
+    front.width = Math.round(view.w * layout.dpr);
+    front.height = Math.round(view.h * layout.dpr);
+  }
+
+  function loadDroneArt() {
+    const load = (key, src) =>
+      new Promise((resolve) => {
+        const img = new Image();
+        img.decoding = "async";
+        img.onload = () => {
+          droneArt[key] = img;
+          resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = src;
+      });
+    return Promise.all([load("body", DRONE.body), load("rotor", DRONE.rotor)]);
+  }
+
+  // Viewport point over open sky (not building, not the portrait)?
+  const inSkyV = (x, y) => inSky(x - layout.left, y - layout.top);
+
+  // DOF_BLUR: CSS px of defocus at the closest distance. Baked once
+  // (soft variants) so no canvas filter runs per frame.
+  const DOF_BLUR = 1.8;
+  function bakeDrone(z, haze, soft) {
+    const w = view.base * z;
+    const k = w / DRONE.vb[2];
+    const art = {
+      k,
+      body: bakeSprite(droneArt.body, w, DRONE.vb[3] * k, haze),
+      rotor: bakeSprite(droneArt.rotor, 224 * k, 42 * k, haze)
+    };
+    if (soft) {
+      art.bodySoft = bakeSprite(droneArt.body, w, DRONE.vb[3] * k, haze, DOF_BLUR);
+      art.rotorSoft = bakeSprite(droneArt.rotor, 224 * k, 42 * k, haze, DOF_BLUR);
+    }
+    return art;
+  }
+
+  // Navigation-light glow sprites, baked once instead of a radial
+  // gradient per light per frame
+  function bakeGlow(rgb) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const g = c.getContext("2d");
+    const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, `rgba(${rgb},1)`);
+    gr.addColorStop(1, `rgba(${rgb},0)`);
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 64, 64);
+    return c;
+  }
+  const GLOW_RED = bakeGlow("255,70,60");
+  const GLOW_GREEN = bakeGlow("90,255,140");
+
+  let artFar = null;
+  let artNear = null;
+  function createDrone(z) {
+    return {
+      // far: hazed art for the sky layer; near: crisp art for close passes
+      far: artFar,
+      near: artNear,
+      x: 0,
+      y: 0,
+      z,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      phi: 0,
+      phiRate: 0,
+      ay: 0,
+      target: { x: 0, y: 0, z },
+      inFront: z >= Z_BUILDINGS,
+      spool: 1, // rotor spool 0..1, GSAP-driven
+      landed: false,
+      led: 0,
+      angles: DRONE.rotors.map((r) => r.a),
+      bobPhase: rand(0, 6.28),
+      tl: null,
+      ledTl: null
+    };
+  }
+
+  // Waypoints: far ones sit in open sky; near ones can be anywhere
+  function farSpot() {
+    for (let i = 0; i < 40; i++) {
+      const x = layout.left + rand(0.1, 0.9) * layout.w;
+      const y = layout.top + rand(0.14, 0.58) * layout.h * (1 - 0.35 * shrinkK);
+      const half = view.base * 0.6;
+      if (inSkyV(x, y) && inSkyV(x - half, y) && inSkyV(x + half, y)) return { x, y, z: rand(0.6, 1.2) };
+    }
+    return { x: layout.left + layout.w * 0.5, y: layout.top + layout.h * 0.2, z: 0.9 };
+  }
+  function nearSpot() {
+    const z = rand(1.6, Z_MAX);
+    const m = (view.base * z) / 2;
+    return {
+      x: rand(m, Math.max(m + 1, view.w - m)),
+      y: rand(view.h * 0.14, view.h * 0.78),
+      z
+    };
+  }
+
+  // GSAP mission: eased 3D legs with hovers. Close fly-bys come in from
+  // the sky and go back to it; sometimes the drone leaves the frame and
+  // returns from the other side. Rebuilds itself when done.
+  function mission(d) {
+    const tl = gsap.timeline({ onComplete: () => mission(d) });
+    d.tl = tl;
+    const legs = 2 + Math.floor(Math.random() * 3);
+    let p0 = { ...d.target };
+    for (let i = 0; i < legs; i++) {
+      const p = Math.random() < 0.5 ? nearSpot() : farSpot();
+      const dist = Math.hypot(p.x - p0.x, p.y - p0.y) + Math.abs(p.z - p0.z) * view.base * 1.5;
+      const dur = clamp(dist / (70 + 40 * Math.max(p.z, p0.z)), 1.8, 6);
+      tl.to(d.target, { x: p.x, y: p.y, z: p.z, duration: dur, ease: "sine.inOut" });
+      tl.to({}, { duration: rand(0.6, 2.6) }); // hover and look around
+      p0 = p;
+    }
+    if (Math.random() < 0.3) {
+      const side = p0.x < view.w / 2 ? -1 : 1;
+      const out = side < 0 ? -view.base * p0.z * 2 : view.w + view.base * p0.z * 2;
+      tl.to(d.target, { x: out, y: p0.y - rand(10, 60), duration: 2.4, ease: "power2.in" });
+      tl.to({}, { duration: rand(1.5, 5) });
+      tl.call(() => {
+        const p = farSpot();
+        const x = side < 0 ? view.w + view.base : -view.base;
+        Object.assign(d, { x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, phi: 0, inFront: false });
+        Object.assign(d.target, { x, y: p.y, z: p.z });
+      });
+    }
+  }
+
+  // Takeoff from the rooftop: props spool up, the airframe buzzes,
+  // lifts, climbs out and starts its mission
+  function takeoff(d) {
+    const tl = gsap.timeline();
+    d.tl = tl;
+    d.landed = true;
+    d.spool = 0;
+    tl.to({}, { duration: 0.8 })
+      .to(d, { spool: 0.35, duration: 0.7, ease: "power1.in" })
+      .to(d, { spool: 1, duration: 1.0, ease: "power2.in" })
+      .call(() => {
+        d.landed = false;
+        d.target.y = d.y - layout.h * 0.22;
+        d.target.x = d.x - layout.w * 0.08;
+      })
+      .to({}, { duration: 2.2 })
+      .call(() => mission(d));
+  }
+
+  function ledStrobe(d) {
+    d.ledTl = gsap
+      .timeline({ repeat: -1, delay: rand(0, 1) })
+      .to(d, { led: 1, duration: 0.05 })
+      .to(d, { led: 0, duration: 0.3, ease: "power2.out" })
+      .to({}, { duration: 0.85 });
+  }
+
+  function initDrones(allowTakeoff) {
+    for (const d of drones) {
+      if (d.tl) d.tl.kill();
+      if (d.ledTl) d.ledTl.kill();
+    }
+    drones = [];
+    layoutFront();
+    if (typeof gsap === "undefined" || !droneArt.body || !droneArt.rotor || !layout.ok) return;
+
+    artFar = bakeDrone(Z_BUILDINGS, 0.2, false);
+    artNear = bakeDrone(Z_MAX, 0, true);
+    const a = createDrone(1);
+    const b = createDrone(0.7);
+    drones = [b, a];
+
+    const roofX = (ROOF_X - SKY.x) * (layout.w / SKY.w);
+    let roofY = -1;
+    for (let y = layout.h * 0.15; y < layout.h; y += 1) {
+      if (!inSky(roofX, y)) {
+        roofY = y;
+        break;
+      }
+    }
+    if (allowTakeoff && scrollFrame < 20 && roofY > 0) {
+      a.x = a.target.x = layout.left + roofX;
+      a.y = a.target.y = layout.top + roofY - DRONE.legDrop * (view.base / DRONE.vb[2]) * 0.92 * sizeScale;
+      takeoff(a);
+    } else {
+      const p = farSpot();
+      Object.assign(a, { x: p.x, y: p.y, z: p.z });
+      Object.assign(a.target, p);
+      mission(a);
+    }
+
+    const p = farSpot();
+    b.x = b.target.x = -view.base;
+    b.y = b.target.y = p.y;
+    gsap.delayedCall(1.2, () => mission(b));
+
+    drones.forEach(ledStrobe);
+  }
+
+  function stepDrone(d, dt) {
+    const sc = d.z * (d.inFront ? 1 : sizeScale);
+    const gS = 260 * sc; // screen-space gravity, px/s^2 (perspective-scaled)
+    if (d.landed) {
+      // Spooling on the pad: rotor wash makes the airframe buzz
+      d.phi = Math.sin(clock * 47) * 0.012 * d.spool * d.spool * 0.35;
+    } else {
+      // Horizontal: PD command -> desired tilt -> lagged attitude -> accel
+      const axCmd = 2.2 * (d.target.x - d.x) - 2.4 * d.vx;
+      const phiCmd = clamp(Math.atan2(axCmd, gS), -DRONE.maxTilt, DRONE.maxTilt);
+      const gust = 0.02 * Math.sin(clock * 1.3 + d.bobPhase) + 0.012 * Math.sin(clock * 3.7);
+      const prev = d.phi;
+      d.phi += (phiCmd + gust - d.phi) * Math.min(1, dt / DRONE.tiltLag);
+      d.phiRate = (d.phi - prev) / dt;
+      const drag = (gS * Math.tan(DRONE.maxTilt)) / Math.pow(115 * sc, 2);
+      const ax = gS * Math.tan(d.phi) - drag * d.vx * Math.abs(d.vx);
+      d.vx += ax * dt;
+      d.x += d.vx * dt;
+
+      // Vertical: altitude hold with a gentle hover bob
+      const bob = (Math.sin(clock * 1.6 + d.bobPhase) * 2.2 + Math.sin(clock * 2.9 + d.bobPhase) * 0.9) * sc;
+      const ayCmd = clamp(2.6 * (d.target.y + bob - d.y) - 2.8 * d.vy, -0.4 * gS, 0.4 * gS);
+      d.ay = ayCmd;
+      d.vy += (ayCmd - 0.6 * d.vy) * dt;
+      d.y += d.vy * dt;
+
+      // Depth: critically damped follow of the GSAP-tweened target
+      d.vz += (9 * (d.target.z - d.z) - 6 * d.vz) * dt;
+      d.z = clamp(d.z + d.vz * dt, 0.45, Z_MAX * 1.1);
+    }
+
+    // Layer change only over open sky, so it never pops through a wall
+    const wantFront = d.z >= Z_BUILDINGS;
+    if (wantFront !== d.inFront) {
+      if (inSkyV(d.x, d.y)) d.inFront = wantFront;
+      else d.z = d.inFront ? Math.max(d.z, Z_BUILDINGS) : Math.min(d.z, Z_BUILDINGS - 0.001);
+    }
+
+    // Rotor speed: omega ~ sqrt(thrust); thrust/weight = (1 - ay/g) / cos(phi)
+    // (screen y points down, so climbing is negative ay)
+    const tw = clamp((1 - d.ay / gS) / Math.cos(d.phi), 0.6, 1.8);
+    const base = 30 * d.spool * Math.sqrt(tw);
+    const rollBias = clamp(d.phiRate / 2, -1, 1) * 0.18;
+    DRONE.rotors.forEach((r, i) => {
+      d.angles[i] += r.dir * base * (1 - r.side * rollBias) * dt;
+    });
+  }
+
+  // dof 0..1: crossfade toward the pre-blurred art (near drones only)
+  function drawDrone(g, d, ox, oy, dof = 0) {
+    const art = d.inFront ? d.near : d.far;
+    const artZ = d.inFront ? Z_MAX : Z_BUILDINGS;
+    const kk = art.k * (d.z / artZ) * (d.inFront ? 1 : sizeScale);
+    const [vx, vy, vw, vh] = DRONE.vb;
+    g.save();
+    g.translate(d.x - ox, d.y - oy);
+    g.rotate(d.phi);
+    g.scale(kk, kk);
+    g.translate(-DRONE.center[0], -DRONE.center[1]);
+    if (dof > 0.02) {
+      g.drawImage(art.bodySoft, vx, vy, vw, vh);
+      g.globalAlpha = 1 - dof;
+    }
+    g.drawImage(art.body, vx, vy, vw, vh);
+    g.globalAlpha = 1;
+    const rotorArt = dof > 0.5 ? art.rotorSoft : art.rotor;
+
+    const spin = d.spool;
+    DRONE.rotors.forEach((r, i) => {
+      g.save();
+      g.translate(r.x, r.y);
+      g.scale(1, r.sy);
+      if (spin > 0.05) {
+        // Rotor disc: faint blurred disc plus a light ring traced by the tips
+        g.fillStyle = `rgba(52,56,52,${0.14 * spin})`;
+        g.beginPath();
+        g.arc(0, 0, 108, 0, Math.PI * 2);
+        g.fill();
+        g.strokeStyle = `rgba(232,236,228,${0.16 * spin})`;
+        g.lineWidth = 5;
+        g.beginPath();
+        g.arc(0, 0, 103, 0, Math.PI * 2);
+        g.stroke();
+      }
+      // Motion blur: the blade smeared back along its sweep
+      const copies = spin > 0.05 ? 6 : 1;
+      const sweep = 1.1 * spin;
+      for (let c = copies - 1; c >= 0; c--) {
+        g.save();
+        g.rotate(d.angles[i] - r.dir * sweep * (c / copies));
+        g.globalAlpha = copies === 1 ? 1 : c === 0 ? lerp(1, 0.32, spin) : 0.22 * (1 - c / copies) * spin + 0.02;
+        g.drawImage(rotorArt, -112, -21, 224, 42);
+        g.restore();
+      }
+      g.restore();
+    });
+
+    // Navigation lights: steady red forward, strobing green aft
+    g.globalCompositeOperation = "lighter";
+    g.globalAlpha = 0.55;
+    for (const [x, y] of DRONE.frontLeds) g.drawImage(GLOW_RED, x - 16, y - 16, 32, 32);
+    if (d.led > 0.01) {
+      g.globalAlpha = 0.9 * d.led;
+      for (const [x, y] of DRONE.rearLeds) g.drawImage(GLOW_GREEN, x - 26, y - 26, 52, 52);
+    }
+    g.restore();
+  }
+
+  // Close drones: crisp, in front of the scene, sorted far to near, with a
+  // touch of depth-of-field blur when they come right up to the camera
+  // Only the area drawn last frame is cleared, and an idle canvas is left
+  // untouched so the compositor has nothing to re-upload.
+  const frontDirty = { x0: 0, y0: 0, x1: 0, y1: 0, on: false };
+  const nearList = [];
+  function drawFrontDrones() {
+    if (!fctx) return;
+    nearList.length = 0;
+    for (const d of drones) if (d.inFront) nearList.push(d);
+    if (!nearList.length && !frontDirty.on) return;
+    const dpr = layout.dpr;
+    fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (frontDirty.on) {
+      fctx.clearRect(frontDirty.x0, frontDirty.y0, frontDirty.x1 - frontDirty.x0, frontDirty.y1 - frontDirty.y0);
+      frontDirty.on = false;
+    }
+    if (!nearList.length) return;
+    nearList.sort((a, b) => a.z - b.z);
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const d of nearList) {
+      drawDrone(fctx, d, 0, 0, smooth(2.6, Z_MAX, d.z));
+      // Half the drawn span: body half-width plus a rotor's reach, padded
+      const r = d.near.k * (d.z / Z_MAX) * 470 + 8;
+      x0 = Math.min(x0, d.x - r);
+      y0 = Math.min(y0, d.y - r);
+      x1 = Math.max(x1, d.x + r);
+      y1 = Math.max(y1, d.y + r);
+    }
+    frontDirty.x0 = Math.floor(x0);
+    frontDirty.y0 = Math.floor(y0);
+    frontDirty.x1 = Math.ceil(x1);
+    frontDirty.y1 = Math.ceil(y1);
+    frontDirty.on = true;
+  }
+
+  // A sonic boom buffets the drones; the flight controller recovers
+  function buffetDrones() {
+    for (const d of drones) {
+      if (d.landed) continue;
+      d.vy -= rand(25, 45) * d.z;
+      d.phi += rand(-0.3, 0.3);
+    }
+  }
+
   // ── Main loop ──────────────────────────────────────────────────────
   let jets = [];
   let running = false;
@@ -780,6 +1190,7 @@
 
   function sonicBoom(j) {
     shocks.push({ x: j.x, y: j.y, age: 0, life: 1.4, r0: j.h * 0.6, speed: SOUND * j.ppm * TIME_SCALE * 1.4 });
+    buffetDrones();
     if (typeof gsap === "undefined") return;
     if (skyEl) {
       gsap.fromTo(
@@ -808,7 +1219,6 @@
       return;
     }
     nextTimer = 0;
-    occSampled = false; // refresh the occlusion mask for the current frame
     const sortie = SCENARIOS[nextScenarioName()]();
     if (aimY === null && shrinkK > 0) {
       for (const j of sortie) if (!j.lead) j.y *= 1 - 0.4 * shrinkK;
@@ -853,6 +1263,7 @@
     const h = dt / sub;
 
     for (let s = 0; s < sub; s++) {
+      for (const d of drones) stepDrone(d, h);
       for (const j of jets) {
         if (j.done) continue;
         j.t += h;
@@ -888,6 +1299,7 @@
     ctx.setTransform(d, 0, 0, d, 0, 0);
     ctx.clearRect(0, 0, layout.w, layout.h);
     drawBillows();
+    for (const d of drones) if (!d.inFront) drawDrone(ctx, d, layout.left, layout.top);
     for (const j of jets) {
       drawTrail(j.trails.eng);
       drawTrail(j.trails.top);
@@ -904,24 +1316,24 @@
     drawShocks();
 
     // Cut out whatever now stands in front of the sky (Srikanth's head)
-    if (clock - occClock > 0.1 && (performance.now() - scrolledAt < 1500 || !occSampled)) {
-      occClock = clock;
-      sampleOcclusion();
-    }
+    updateOcclusion();
     if (occActive) {
       ctx.save();
       ctx.globalCompositeOperation = "destination-in";
       ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(occ, 0, 0, layout.w, layout.h);
+      ctx.drawImage(occ, 0, occRow * OCC_H, OCC_W, OCC_H, 0, 0, layout.w, layout.h);
       ctx.restore();
     }
 
+    drawFrontDrones();
+
+    // Sortie finished: queue the next one. The loop keeps running for drones.
     const flying = jets.some((j) => !j.done);
-    if (!flying && !hasParticles()) {
-      stop();
+    if (!flying && !hasParticles() && jets.length) {
       jets = [];
       schedule(rand(1200, 3500));
     }
+    if (!jets.length && !drones.length && !hasParticles()) stop();
   }
 
   let lastTs = 0;
@@ -953,6 +1365,11 @@
     else cancelAnimationFrame(rafId);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (fctx) {
+      fctx.setTransform(1, 0, 0, 1, 0, 0);
+      fctx.clearRect(0, 0, front.width, front.height);
+      frontDirty.on = false;
+    }
   }
 
   // ── Scroll: jets keep flying; past half the page they shrink ───────
@@ -960,7 +1377,6 @@
   let sizeScale = 1;
   let shrinkK = 0;
   let scrollFrame = 0;
-  let scrolledAt = 0;
   function updateGate() {
     const max = scrollEl ? Math.max(1, scrollEl.offsetHeight - window.innerHeight) : 1;
     const progress = clamp(window.scrollY / max, 0, 1);
@@ -969,94 +1385,56 @@
     sizeScale = lerp(1, SHRINK_MIN, shrinkK);
   }
 
-  // ── Occlusion mask from the live background canvas ────────────────
-  // Compare the sky region of the frame on screen with frame 1 (empty sky).
-  // Pixels that changed a lot are Srikanth's head: hide jets there.
-  const occ = document.createElement("canvas");
-  occ.width = OCC_W;
-  occ.height = OCC_H;
-  const occCtx = occ.getContext("2d");
-  const occOut = occCtx.createImageData(OCC_W, OCC_H);
-  const probe = document.createElement("canvas");
-  probe.width = OCC_W;
-  probe.height = OCC_H;
-  const probeCtx = probe.getContext("2d", { willReadFrequently: true });
-  const visBuf = new Uint8Array(OCC_W * OCC_H);
-  let baseline = null;
+  // ── Occlusion: jets pass behind Srikanth's head ─────────────────
+  // asset/sky-occlusion.png holds one OCC_W x OCC_H cell per frame from
+  // OCC_FROM_FRAME on, baked offline (frame vs empty-sky frame 1, colour
+  // difference > 40, eroded one cell): white = open sky.
+  // At runtime the mask for the frame on screen is a single blit.
+  const occ = document.createElement("canvas"); // same cells, as alpha
+  let occAlpha = null; // per-pixel visibility, for hit tests
   let occActive = false;
-  let occSampled = false;
-  let occClock = -1;
-
-  function loadBaseline() {
-    const mobileFrames = window.matchMedia("(max-width: 768px)").matches;
+  let occRow = -1;
+  function loadOcclusion() {
     const img = new Image();
     img.decoding = "async";
     img.onload = () => {
-      const k = img.naturalWidth / FRAME_W;
-      probeCtx.drawImage(img, SKY.x * k, SKY.y * k, SKY.w * k, SKY.h * k, 0, 0, OCC_W, OCC_H);
-      baseline = probeCtx.getImageData(0, 0, OCC_W, OCC_H).data.slice();
-      occSampled = false;
+      occ.width = img.naturalWidth;
+      occ.height = img.naturalHeight;
+      const g = occ.getContext("2d", { willReadFrequently: true });
+      g.drawImage(img, 0, 0);
+      const px = g.getImageData(0, 0, occ.width, occ.height);
+      const d = px.data;
+      occAlpha = new Uint8Array(d.length / 4);
+      for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+        const v = d[i];
+        occAlpha[p] = v;
+        d[i] = d[i + 1] = d[i + 2] = 255;
+        d[i + 3] = v;
+      }
+      g.putImageData(px, 0, 0);
     };
-    img.src = `${mobileFrames ? "asset/nsri_frames_mobile" : "asset/nsri_frames"}/frame_0001.webp`;
+    img.src = "asset/sky-occlusion.png";
   }
 
-  function sampleOcclusion() {
-    occSampled = true;
-    if (!baseline || !bg || scrollFrame < OCC_FROM_FRAME) {
-      occActive = false;
-      return;
-    }
-    const r = bg.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    const kx = bg.width / r.width;
-    const ky = bg.height / r.height;
-    probeCtx.drawImage(bg, layout.left * kx, layout.top * ky, layout.w * kx, layout.h * ky, 0, 0, OCC_W, OCC_H);
-    const cur = probeCtx.getImageData(0, 0, OCC_W, OCC_H).data;
-    for (let i = 0, p = 0; p < visBuf.length; p++, i += 4) {
-      const dr = Math.abs(cur[i] - baseline[i]);
-      const dg = Math.abs(cur[i + 1] - baseline[i + 1]);
-      const db = Math.abs(cur[i + 2] - baseline[i + 2]);
-      visBuf[p] = Math.max(dr, dg, db) <= OCC_THRESHOLD ? 1 : 0;
-    }
-    // Erode the visible sky by one cell: closes speckles inside the face and
-    // keeps a hair of margin around the silhouette
-    const out = occOut.data;
-    for (let y = 0; y < OCC_H; y++) {
-      for (let x = 0; x < OCC_W; x++) {
-        let v = 1;
-        for (let dy = -1; dy <= 1 && v; dy++) {
-          const yy = y + dy;
-          if (yy < 0 || yy >= OCC_H) continue;
-          for (let dx = -1; dx <= 1; dx++) {
-            const xx = x + dx;
-            if (xx < 0 || xx >= OCC_W) continue;
-            if (!visBuf[yy * OCC_W + xx]) {
-              v = 0;
-              break;
-            }
-          }
-        }
-        const o = (y * OCC_W + x) * 4;
-        out[o] = out[o + 1] = out[o + 2] = 255;
-        out[o + 3] = v ? 255 : 0;
-      }
-    }
-    occCtx.putImageData(occOut, 0, 0);
-    occActive = true;
+  function updateOcclusion() {
+    const f = bg ? bg._frameIndex : -1;
+    occActive = !!occAlpha && f >= OCC_FROM_FRAME;
+    occRow = occActive ? f - OCC_FROM_FRAME : -1;
+    if (occRow >= occ.height / OCC_H) occActive = false;
   }
 
   function occludedAt(x, y) {
     if (!occActive) return false;
     const ox = Math.floor((x / layout.w) * OCC_W);
     const oy = Math.floor((y / layout.h) * OCC_H);
-    return occOut.data[(oy * OCC_W + ox) * 4 + 3] === 0;
+    if (ox < 0 || oy < 0 || ox >= OCC_W || oy >= OCC_H) return false;
+    return occAlpha[(occRow * OCC_H + oy) * OCC_W + ox] === 0;
   }
 
   let gateQueued = false;
   window.addEventListener(
     "scroll",
     () => {
-      scrolledAt = performance.now();
       if (gateQueued) return;
       gateQueued = true;
       requestAnimationFrame(() => {
@@ -1079,6 +1457,8 @@
         billows.length = 0;
         shocks.length = 0;
         computeLayout();
+        initDrones(false);
+        if (drones.length) start();
         if (wasRunning || !nextTimer) schedule(1500);
       }, 200);
     },
@@ -1092,6 +1472,8 @@
       billows.length = 0;
       shocks.length = 0;
       schedule(2500);
+    } else if (!document.hidden && drones.length) {
+      start();
     }
   });
 
@@ -1101,6 +1483,9 @@
   let skyMaskW = 0;
   let skyMaskH = 0;
   const maskImg = new Image();
+  let maskResolve;
+  const maskReady = new Promise((resolve) => (maskResolve = resolve));
+  maskImg.onerror = () => maskResolve();
   maskImg.onload = () => {
     const c = document.createElement("canvas");
     skyMaskW = c.width = maskImg.naturalWidth;
@@ -1108,6 +1493,7 @@
     const g = c.getContext("2d", { willReadFrequently: true });
     g.drawImage(maskImg, 0, 0);
     skyAlpha = g.getImageData(0, 0, skyMaskW, skyMaskH).data;
+    maskResolve();
   };
 
   // Point in canvas CSS px: is it open sky (not a building)?
@@ -1158,7 +1544,11 @@
     computeLayout();
     updateGate();
     maskImg.src = "asset/sky-mask.png";
-    loadBaseline();
+    loadOcclusion();
+    Promise.all([loadDroneArt(), maskReady]).then(() => {
+      initDrones(true);
+      if (drones.length) start();
+    });
     loadSprites().then(() => {
       if (SKIN_NAMES.every((n) => sprites[n])) {
         spritesReady = true;

@@ -16,6 +16,10 @@ const frameDir = isMobileSource ? "asset/nsri_frames_mobile" : "asset/nsri_frame
 const frameUrl = (oneBasedIndex) =>
   `${frameDir}/frame_${String(oneBasedIndex).padStart(4, "0")}.webp`;
 
+// Source frame size (desktop and mobile sequences differ)
+const SRC_W = isMobileSource ? 960 : 1920;
+const SRC_H = isMobileSource ? 540 : 1080;
+
 const images = new Array(FRAME_COUNT);
 const loadedFlags = new Uint8Array(FRAME_COUNT);
 const state = { frame: 0 };
@@ -25,6 +29,7 @@ let renderQueued = false;
 let lastViewportWidth = 0;
 let lastViewportHeight = 0;
 let resizeRafId = 0;
+let drawnImg = null; // frame currently on the canvas
 
 // Build critical Phase-1 frame indices (0-based):
 // First 10 frames for instant top-of-page scroll + every 12th keyframe across the timeline (26 frames total)
@@ -105,9 +110,17 @@ function updateCanvasDimensions(force = false) {
   lastViewportWidth = vw;
   lastViewportHeight = vh;
 
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // Backing resolution: never denser than the source frames themselves.
+  // Past that, extra canvas pixels add fill cost but no detail (the frame
+  // is upscaled either way), so a 1440x900 @2x screen fills 1.8 MP per
+  // frame instead of 5.2 MP.
+  const portrait = vw / vh < 0.85;
+  const drawnCssH = portrait ? vh * 0.65 : Math.max(vh, (vw * SRC_H) / SRC_W);
+  const sourceDensity = Math.max(1, SRC_H / drawnCssH);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2, sourceDensity);
   canvas.width = Math.max(1, Math.round(vw * dpr));
   canvas.height = Math.max(1, Math.round(vh * dpr));
+  drawnImg = null; // resizing cleared the canvas
   return true;
 }
 
@@ -123,6 +136,15 @@ function scheduleRender() {
 function render() {
   const img = getBestLoadedImage(state.frame);
   if (!img || !img.naturalWidth) return;
+  // The scrub tween updates every tick but snaps to whole frames: skip
+  // redrawing a frame that is already on screen
+  if (img === drawnImg) return;
+  drawnImg = img;
+  // jets.js looks up the baked occlusion mask for the frame on screen
+  if (img !== canvas._frameImg) {
+    canvas._frameImg = img;
+    canvas._frameIndex = images.indexOf(img);
+  }
 
   const cw = canvas.width;
   const ch = canvas.height;

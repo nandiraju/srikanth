@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="320" viewBox="60 140 680 320" role="img" aria-labelledby="title desc">
+<title id="title">Editable charcoal quadcopter</title><desc id="desc">Vector recreation of the supplied drone. Transparent background. Four independently controllable propellers, motors, arms, landing legs, body and camera.</desc>
+<!-- CONTROL: rotor-rear-left, rotor-rear-right, rotor-front-left, rotor-front-right.
+Each rotor has its own local origin (0,0) at the motor shaft, inside a perspective scale wrapper.
+Set transform="rotate(ANGLE)" on a rotor group to spin in its horizontal plane.
+For CSS animation use transform-box:view-box; transform-origin:0px 0px on these rotor groups.
+Arms, motors, legs, body and camera have separate IDs. No bitmap or external assets. -->
+<defs>
+ <linearGradient id="arm" x2="0.2" y2="1"><stop stop-color="#676866"/><stop offset=".3" stop-color="#50514f"/><stop offset="1" stop-color="#343634"/></linearGradient>
+ <linearGradient id="shell" x1="0" y1="0" x2="1" y2=".7"><stop stop-color="#666763"/><stop offset=".48" stop-color="#4c4d49"/><stop offset="1" stop-color="#393b38"/></linearGradient>
+ <linearGradient id="blade"><stop stop-color="#313330"/><stop offset=".45" stop-color="#50524f"/><stop offset="1" stop-color="#666865"/></linearGradient>
+ <linearGradient id="metal" x2="0" y2="1"><stop stop-color="#e4e4df"/><stop offset=".45" stop-color="#898c85"/><stop offset=".55" stop-color="#dedfd9"/><stop offset="1" stop-color="#666963"/></linearGradient>
+ <radialGradient id="lens"><stop stop-color="#27445e"/><stop offset=".5" stop-color="#14232c"/><stop offset="1" stop-color="#05090b"/></radialGradient>
+</defs>
+<g id="drone">
+
+<g transform="translate(0 0)">
+<g id="arm-rear-left"><path d="M356 247 L242 235 Q226 234 220 243 L223 256 331 269 359 260Z" fill="url(#arm)"/><path d="M242 238 L346 248" stroke="#92948e" stroke-width="2" opacity=".55"/><path d="M344 238 Q341 232 350 231 L363 227 365 260 351 267 344 258Z" fill="#424540"/></g>
+ <g id="arm-front-left"><path d="M345 295 Q334 287 319 292 L196 331 199 356 342 321Z" fill="url(#arm)"/><path d="M320 295 L210 332" stroke="#7a7d75" stroke-width="3"/><path d="M205 345 L337 306 338 321 210 359Z" fill="#3c3e3a"/></g>
+ <g id="leg-front-left"><path d="M176 357 L188 359 197 425 Q196 436 190 434 Q185 432 184 423Z" fill="url(#shell)"/><path d="M180 369 L189 422" stroke="#75776f" opacity=".5"/></g>
+<g id="motor-rear-left" transform="translate(228 228)"><path d="M-21 0 L-21 18 C-21 34 21 34 21 18 L21 0Z" fill="url(#arm)"/><ellipse rx="21" ry="9" cy="0" fill="#20231f"/><path d="M-17 -8 L-17 5 C-15 16 17 16 17 5 L17 -8" fill="url(#metal)"/><ellipse rx="17" ry="8" cy="-8" fill="#a2a69c"/><ellipse rx="12" ry="6" cy="-9" fill="#323630"/><path d="M-10 -6 L-10 3 M-5 -4 L-5 5 M0 -3 L0 6 M5 -4 L5 5 M10 -6 L10 3" stroke="#54584f" stroke-width="2"/></g>
+<g id="motor-front-left" transform="translate(195 343)"><path d="M-21 0 L-21 18 C-21 34 21 34 21 18 L21 0Z" fill="url(#arm)"/><ellipse rx="21" ry="9" cy="0" fill="#20231f"/><path d="M-17 -8 L-17 5 C-15 16 17 16 17 5 L17 -8" fill="url(#metal)"/><ellipse rx="17" ry="8" cy="-8" fill="#a2a69c"/><ellipse rx="12" ry="6" cy="-9" fill="#323630"/><path d="M-10 -6 L-10 3 M-5 -4 L-5 5 M0 -3 L0 6 M5 -4 L5 5 M10 -6 L10 3" stroke="#54584f" stroke-width="2"/></g>
+</g>
+<g transform="translate(800 0) scale(-1 1)">
+<g id="arm-rear-right"><path d="M356 247 L242 235 Q226 234 220 243 L223 256 331 269 359 260Z" fill="url(#arm)"/><path d="M242 238 L346 248" stroke="#92948e" stroke-width="2" opacity=".55"/><path d="M344 238 Q341 232 350 231 L363 227 365 260 351 267 344 258Z" fill="#424540"/></g>
+ <g id="arm-front-right"><path d="M345 295 Q334 287 319 292 L196 331 199 356 342 321Z" fill="url(#arm)"/><path d="M320 295 L210 332" stroke="#7a7d75" stroke-width="3"/><path d="M205 345 L337 306 338 321 210 359Z" fill="#3c3e3a"/></g>
+ <g id="leg-front-right"><path d="M176 357 L188 359 197 425 Q196 436 190 434 Q185 432 184 423Z" fill="url(#shell)"/><path d="M180 369 L189 422" stroke="#75776f" opacity=".5"/></g>
+<g id="motor-rear-right" transform="translate(228 228)"><path d="M-21 0 L-21 18 C-21 34 21 34 21 18 L21 0Z" fill="url(#arm)"/><ellipse rx="21" ry="9" cy="0" fill="#20231f"/><path d="M-17 -8 L-17 5 C-15 16 17 16 17 5 L17 -8" fill="url(#metal)"/><ellipse rx="17" ry="8" cy="-8" fill="#a2a69c"/><ellipse rx="12" ry="6" cy="-9" fill="#323630"/><path d="M-10 -6 L-10 3 M-5 -4 L-5 5 M0 -3 L0 6 M5 -4 L5 5 M10 -6 L10 3" stroke="#54584f" stroke-width="2"/></g>
+<g id="motor-front-right" transform="translate(195 343)"><path d="M-21 0 L-21 18 C-21 34 21 34 21 18 L21 0Z" fill="url(#arm)"/><ellipse rx="21" ry="9" cy="0" fill="#20231f"/><path d="M-17 -8 L-17 5 C-15 16 17 16 17 5 L17 -8" fill="url(#metal)"/><ellipse rx="17" ry="8" cy="-8" fill="#a2a69c"/><ellipse rx="12" ry="6" cy="-9" fill="#323630"/><path d="M-10 -6 L-10 3 M-5 -4 L-5 5 M0 -3 L0 6 M5 -4 L5 5 M10 -6 L10 3" stroke="#54584f" stroke-width="2"/></g>
+</g>
+<g id="camera-mount"><path d="M367 333 L377 334 376 356 370 356Z M425 334 L435 333 435 354 429 356Z" fill="#30332f"/><rect x="376" y="331" width="50" height="25" rx="7" fill="#1b1e1b"/></g>
+<g id="camera"><rect x="379" y="341" width="45" height="23" rx="6" fill="#151918" stroke="#95998e" stroke-width="1.5"/><rect x="383" y="344" width="37" height="17" rx="4" fill="#252a28"/><circle cx="412" cy="352" r="6" fill="url(#lens)" stroke="#696e68"/><circle cx="413" cy="350" r="1.8" fill="#789ab6" opacity=".8"/><text x="387" y="351" fill="#e0e3dc" font-family="Arial,sans-serif" font-size="5">HD</text><text x="386" y="357" fill="#a9b1a8" font-family="Arial,sans-serif" font-size="3.5">CAMERA</text></g>
+<g id="body"><path d="M362 216 Q364 205 380 205 L419 205 Q434 206 436 218 L443 257 460 292 464 319 461 329 442 340 366 340 342 329 339 317 341 290 356 255Z" fill="url(#shell)" stroke="#42453f" stroke-width="2"/><path d="M340 315 L366 326 440 326 463 315 461 329 442 340 366 340 342 329Z" fill="#272b26"/><path d="M343 307 L370 317 435 317 459 307" fill="none" stroke="#85867e" stroke-width="2" opacity=".65"/><path d="M367 217 L372 286 381 313 M432 217 L427 286 436 313" fill="none" stroke="#777971" opacity=".35"/><path d="M370 209 Q400 200 429 209 L427 223 Q401 231 372 223Z" fill="#1c1f1b"/><path d="M379 226 L420 226" stroke="#777a70" opacity=".45"/><text x="400" y="217" fill="#d6d9cf" font-family="Arial,sans-serif" font-size="5" text-anchor="middle" letter-spacing="1">DRONE</text><rect id="status-light" x="399" y="248" width="4" height="33" rx="2" fill="#d8dcd1"/><path d="M399 231 L403 231 404 240 399 240Z" fill="#6d7067"/><circle cx="401" cy="234" r="1" fill="#969b8d"/><path d="M379 294 L374 313 428 313 423 294" fill="none" stroke="#6f7269" opacity=".45"/></g>
+
+</g></svg>
